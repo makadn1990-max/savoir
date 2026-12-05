@@ -166,7 +166,7 @@ function vueLecon(id, etape) {
     <nav class="glassbar top" aria-label="Étapes de la leçon"><a class="back" href="#/semaine/${l.w + 1}" aria-label="Retour à la semaine">‹</a><div class="steps" id="steps"></div></nav>
     <div class="lecon" style="--c:${c}">
       <article class="card c-top" id="card" aria-live="polite"></article>
-      <section class="notes" aria-label="Mes notes Apple Pencil">${outilsNotes(`Mes notes · ${JOURS[l.jour]}`, true)}<div class="paperwrap"><div class="paper" id="paper"><div class="ph" id="ph">Écris ou dessine ici<br>avec l'Apple Pencil</div><canvas id="cv" width="900" height="1200"></canvas></div></div></section>
+      <section class="notes" aria-label="Mes notes Apple Pencil">${outilsNotes(`Mes notes · ${JOURS[l.jour]}`, true)}<div class="paperwrap"><div class="paper" id="paper"><div class="ph" id="ph">Écris ou dessine ici<br>avec l'Apple Pencil</div><canvas id="cvl" width="900" height="1200" style="opacity:.28;pointer-events:none"></canvas><canvas id="cv" width="900" height="1200"></canvas></div></div></section>
     </div>
     <nav class="glassbar bottom" aria-label="Navigation dans la leçon">
       <button class="btn ghost" id="prev">‹ Précédent</button><button class="btn ghost notesbtn" id="notesbtn">✎ Notes</button><button class="btn primary" id="next"></button></nav>`;
@@ -224,64 +224,93 @@ function outilsNotes(titre, fermer) {
     ${fermer ? '<button class="tool nclose" aria-label="Fermer les notes">✕</button>' : ""}</div></div>`;
 }
 function monterCarnet(cle) {
-  const cv = $("#cv"), ph = $("#ph"), ctx = cv.getContext("2d"); let outil = "stylo", modifie = false, minuteur = null;
+  // desynchronized : le navigateur affiche les traits sans attendre le reste de la page (moins de latence)
+  const cv = $("#cv"), cvl = $("#cvl"), ph = $("#ph"), ctx = cv.getContext("2d", { desynchronized: true }), lv = cvl.getContext("2d", { desynchronized: true });
+  let outil = "stylo", modifie = false, minuteur = null, vide = true;
   // la feuille garde toujours le format 3:4 du dessin, quelle que soit la taille du panneau
   const paper = $("#paper"), wrap = paper.parentNode;
   const ajuster = () => { const cs = getComputedStyle(wrap), lw = wrap.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), lh = wrap.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom); if (lw <= 0 || lh <= 0) return; const w = Math.min(lw, lh * .75); paper.style.width = w + "px"; paper.style.height = w / .75 + "px"; };
   const ro = new ResizeObserver(ajuster); ro.observe(wrap); ajuster();
-  ctx.lineCap = "round"; ctx.lineJoin = "round";
-  lireNote(cle).then(b => { if (!b) return; const img = new Image(); img.onload = () => { ctx.drawImage(img, 0, 0); ph.style.display = "none"; URL.revokeObjectURL(img.src); }; img.src = URL.createObjectURL(b); }).catch(() => {});
-  const pt = ev => { const r = cv.getBoundingClientRect(); return [(ev.clientX - r.left) * cv.width / r.width, (ev.clientY - r.top) * cv.height / r.height]; };
-  function enregistrer() {
-    clearTimeout(minuteur);
-    minuteur = setTimeout(() => {
-      if (!modifie) return; modifie = false;
-      const vide = !ctx.getImageData(0, 0, cv.width, cv.height).data.some((v, i) => i % 4 === 3 && v);
-      if (vide) ecrireNote(cle, null); else cv.toBlob(b => ecrireNote(cle, b).catch(() => toast("Impossible d'enregistrer le dessin")), "image/png");
-    }, 400);
-  }
+  for (const c of [ctx, lv]) { c.lineCap = "round"; c.lineJoin = "round"; }
+  lireNote(cle).then(b => { if (!b) return; const img = new Image(); img.onload = () => { ctx.drawImage(img, 0, 0); ph.style.display = "none"; vide = false; URL.revokeObjectURL(img.src); }; img.src = URL.createObjectURL(b); }).catch(() => {});
+  let rect = null; const pt = e => [(e.clientX - rect.left) * cv.width / rect.width, (e.clientY - rect.top) * cv.height / rect.height];
+  // Enregistrement discret : 1,5 s après le dernier trait, sans analyser l'image (aucune saccade entre deux mots)
+  function sauverMaintenant() { if (!modifie) return; modifie = false; if (vide) ecrireNote(cle, null).catch(() => {}); else cv.toBlob(b => ecrireNote(cle, b).catch(() => toast("Impossible d'enregistrer le dessin")), "image/png"); }
+  function enregistrer() { clearTimeout(minuteur); minuteur = setTimeout(sauverMaintenant, 1500); }
+
   // Rejet de la paume : on suit UN seul pointeur à la fois (son identifiant), et dès qu'un Apple Pencil
   // a été utilisé sur cet iPad, les doigts et la paume n'écrivent plus jamais (mémorisé d'une fois sur l'autre).
-  let actif = null, avantTrait = null;
+  let actif = null, avantTrait = null, file = [], image = 0;
   const stylo = () => localStorage.getItem("tds.stylet") === "1";
-  function trait(a, b, pr) {
-    ctx.save();
-    if (outil === "gomme") { ctx.globalCompositeOperation = "destination-out"; ctx.lineWidth = 34; ctx.strokeStyle = "#000"; }
-    else if (outil === "surligneur") { ctx.globalAlpha = .28; ctx.lineWidth = 26; ctx.strokeStyle = "#F5E13B"; ctx.lineCap = "butt"; }
-    else { ctx.lineWidth = 1.5 + pr * 5; ctx.strokeStyle = "#F2F3F7"; }
-    ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke(); ctx.restore();
+  const largeur = pr => outil === "gomme" ? 34 : 1.4 + Math.pow(pr, .8) * 5.2;
+  // Dessin lissé : courbes entre les milieux des points (comme une vraie plume), largeur qui suit la pression en douceur
+  function dessiner() {
+    image = 0; if (!actif) return;
+    const pts = actif.pts;
+    for (const q of file) {
+      pts.push(q);
+      if (outil === "surligneur") continue;
+      const n = pts.length; if (n < 3) continue;
+      const [a, b, c] = [pts[n - 3], pts[n - 2], pts[n - 1]];
+      const m1 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], m2 = [(b[0] + c[0]) / 2, (b[1] + c[1]) / 2];
+      const w = actif.w = actif.w * .6 + largeur(c[2]) * .4;
+      ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(m1[0], m1[1]); ctx.quadraticCurveTo(b[0], b[1], m2[0], m2[1]); ctx.stroke();
+    }
+    file = [];
+    if (outil === "surligneur" && pts.length > 1) { // tout le trait d'un coup, pour une couleur uniforme
+      lv.clearRect(0, 0, cvl.width, cvl.height); lv.beginPath(); lv.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length - 1; i++) lv.quadraticCurveTo(pts[i][0], pts[i][1], (pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2);
+      lv.lineTo(pts[pts.length - 1][0], pts[pts.length - 1][1]); lv.stroke();
+    }
+  }
+  const planifier = () => { if (!image) image = requestAnimationFrame(dessiner); };
+  function styleOutil() {
+    ctx.globalCompositeOperation = outil === "gomme" ? "destination-out" : "source-over";
+    ctx.strokeStyle = outil === "gomme" ? "#000" : "#F2F3F7"; ctx.globalAlpha = 1;
+    lv.strokeStyle = "#F5E13B"; lv.lineWidth = 26; lv.lineCap = "round";
   }
   cv.addEventListener("pointerdown", ev => {
     ev.preventDefault();
-    if (ev.pointerType === "pen") window.dernierCrayon = Date.now();
     if (ev.pointerType === "pen") {
+      window.dernierCrayon = Date.now();
       if (!stylo()) localStorage.setItem("tds.stylet", "1");
       // si une paume avait commencé un « trait » juste avant, on l'efface
-      if (actif && actif.type !== "pen" && avantTrait) ctx.putImageData(avantTrait, 0, 0);
+      if (actif && actif.type !== "pen" && avantTrait) { ctx.putImageData(avantTrait, 0, 0); lv.clearRect(0, 0, cvl.width, cvl.height); actif = null; }
     } else if (stylo() || actif) return; // paume ou doigt : ignoré quand on écrit au crayon
     if (actif && actif.type === "pen") return; // un seul trait à la fois
-    if (ev.pointerType !== "pen") avantTrait = ctx.getImageData(0, 0, cv.width, cv.height); else avantTrait = null;
-    actif = { id: ev.pointerId, type: ev.pointerType, p: pt(ev) };
+    rect = cv.getBoundingClientRect(); styleOutil();
+    avantTrait = ev.pointerType !== "pen" ? ctx.getImageData(0, 0, cv.width, cv.height) : null;
+    const p = pt(ev), pr = ev.pointerType === "pen" ? (ev.pressure || .5) : .5;
+    actif = { id: ev.pointerId, type: ev.pointerType, pts: [[p[0], p[1], pr]], w: largeur(pr) };
+    if (outil !== "surligneur") { ctx.beginPath(); ctx.fillStyle = outil === "gomme" ? "#000" : "#F2F3F7"; ctx.arc(p[0], p[1], actif.w / 2, 0, 7); ctx.fill(); } // un point si on tapote
     try { cv.setPointerCapture(ev.pointerId); } catch (e) {}
-    ph.style.display = "none";
+    ph.style.display = "none"; if (outil !== "gomme") vide = false;
   });
   cv.addEventListener("pointermove", ev => {
     if (!actif || ev.pointerId !== actif.id) return; // les mouvements de la paume ne touchent pas au trait du crayon
     ev.preventDefault();
-    const evs = ev.getCoalescedEvents ? ev.getCoalescedEvents() : [ev]; // tous les points du crayon, pour un trait fluide
-    for (const e of (evs.length ? evs : [ev])) { const p = pt(e); trait(actif.p, p, actif.type === "pen" ? (e.pressure || .5) : .5); actif.p = p; }
+    const evs = ev.getCoalescedEvents ? ev.getCoalescedEvents() : []; // tous les points captés par le crayon (jusqu'à 240 par seconde)
+    for (const e of (evs.length ? evs : [ev])) { const p = pt(e); file.push([p[0], p[1], actif.type === "pen" ? (e.pressure || .5) : .5]); }
     modifie = true; if (actif.type === "pen") window.dernierCrayon = Date.now();
+    planifier();
   });
-  const fin = ev => { if (!actif || ev.pointerId !== actif.id) return; actif = null; avantTrait = null; enregistrer(); };
+  const fin = ev => {
+    if (!actif || ev.pointerId !== actif.id) return;
+    if (image) { cancelAnimationFrame(image); } dessiner();
+    const pts = actif.pts;
+    if (outil !== "surligneur" && pts.length > 1) { const a = pts[pts.length - 2], b = pts[pts.length - 1]; ctx.lineWidth = actif.w; ctx.beginPath(); ctx.moveTo((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); ctx.lineTo(b[0], b[1]); ctx.stroke(); }
+    if (outil === "surligneur") { ctx.globalAlpha = .28; ctx.drawImage(cvl, 0, 0); ctx.globalAlpha = 1; lv.clearRect(0, 0, cvl.width, cvl.height); }
+    actif = null; avantTrait = null; enregistrer();
+  };
   cv.addEventListener("pointerup", fin); cv.addEventListener("pointercancel", fin);
   // la paume posée à côté de la feuille ne doit ni faire défiler, ni déclencher de loupe ou de menu
   const panneau = cv.closest(".notes");
   ["touchstart", "touchmove"].forEach(t => panneau.addEventListener(t, ev => { if (ev.target.closest(".paper")) ev.preventDefault(); }, { passive: false }));
   document.querySelectorAll(".tool[data-outil]").forEach(b => b.addEventListener("click", () => {
-    if (b.dataset.outil === "effacer") { if (confirm("Effacer toute la page de notes ?")) { ctx.clearRect(0, 0, cv.width, cv.height); ph.style.display = ""; modifie = true; enregistrer(); } return; }
+    if (b.dataset.outil === "effacer") { if (confirm("Effacer toute la page de notes ?")) { ctx.clearRect(0, 0, cv.width, cv.height); ph.style.display = ""; vide = true; modifie = true; sauverMaintenant(); } return; }
     outil = b.dataset.outil; document.querySelectorAll(".tool[data-outil]").forEach(x => x.dataset.outil !== "effacer" && x.setAttribute("aria-pressed", x === b));
   }));
-  return { flush: () => { if (modifie) { clearTimeout(minuteur); modifie = false; const c = cv; c.toBlob(b => ecrireNote(cle, b)); } } };
+  return { flush: () => { clearTimeout(minuteur); sauverMaintenant(); } };
 }
 
 /* ---------- Révision des mots ---------- */
@@ -342,7 +371,7 @@ function vueNotePleine(cle) {
   const n = cle.startsWith("defi-s") ? +cle.slice(6) : null, w = n && W[n - 1];
   $("#app").innerHTML = `<div class="plein-notes"><a class="retour" href="${n ? `#/semaine/${n}` : "#/carnet"}">‹ Retour</a>
     ${w ? `<div class="card" style="padding:16px 20px"><div class="eyebrow">${esc(t)} · ${esc(s)}</div><p style="font:18px/1.5 var(--read);margin-top:6px">${esc(w.defi)}</p></div>` : ""}
-    <section class="notes">${outilsNotes(w ? "Ma réponse" : t, false)}<div class="paperwrap"><div class="paper" id="paper"><div class="ph" id="ph">Écris ici avec l'Apple Pencil</div><canvas id="cv" width="900" height="1200"></canvas></div></div></section></div>`;
+    <section class="notes">${outilsNotes(w ? "Ma réponse" : t, false)}<div class="paperwrap"><div class="paper" id="paper"><div class="ph" id="ph">Écris ici avec l'Apple Pencil</div><canvas id="cvl" width="900" height="1200" style="opacity:.28;pointer-events:none"></canvas><canvas id="cv" width="900" height="1200"></canvas></div></div></section></div>`;
   canvasActif = monterCarnet(cle);
 }
 async function exporter() {

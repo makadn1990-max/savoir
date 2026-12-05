@@ -10,11 +10,13 @@
   --round:ui-rounded,"SF Pro Rounded",-apple-system,system-ui,sans-serif;
   --read:ui-serif,"New York",Georgia,serif;
   --r-card:28px; --r-btn:16px;
-  --top:max(16px,env(safe-area-inset-top)); --bottom:max(20px,env(safe-area-inset-bottom));
+  --top:calc(env(safe-area-inset-top) + 14px); --bottom:calc(env(safe-area-inset-bottom) + 18px);
   color-scheme:dark;
 }
 *{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 html,body{height:100%}
+html{background:var(--bg)}
+@supports (height:100dvh){html,body{height:100dvh}}
 body{background:var(--bg);color:var(--fg);font:17px/1.5 var(--ui);-webkit-font-smoothing:antialiased;overflow:hidden;-webkit-user-select:none;user-select:none}
 a{color:inherit;text-decoration:none}
 button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
@@ -22,7 +24,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 #app{height:100%}
 
 /* Halos de couleur flous derrière le contenu */
-.halos{position:fixed;inset:-20%;pointer-events:none;filter:blur(110px);opacity:.22;z-index:0}
+.halos{position:fixed;top:-25vh;bottom:-25vh;left:-20vw;right:-20vw;pointer-events:none;filter:blur(110px);opacity:.22;z-index:0}
 .halos i{position:absolute;border-radius:50%;transition:background .6s}
 .halos i:nth-child(1){left:14%;top:52%;width:30%;height:36%;background:var(--soc)}
 .halos i:nth-child(2){left:38%;top:8%;width:36%;height:40%;background:var(--esprit)}
@@ -144,7 +146,7 @@ aside.colonne{display:flex;flex-direction:column;gap:14px;min-width:0;overflow:a
 .notesbtn{display:none}
 
 /* Carnet Apple Pencil */
-.notes{background:var(--material);backdrop-filter:blur(30px);-webkit-backdrop-filter:blur(30px);border:1px solid var(--stroke);border-radius:var(--r-card);display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
+.notes{background:#15171E;border:1px solid var(--stroke);border-radius:var(--r-card);display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
 .nhead{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 16px 6px}
 .tools{display:flex;gap:2px}
 .tool{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;font-size:18px}

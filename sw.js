@@ -2,8 +2,8 @@
    - la page (index.html) est demandée d'abord à internet, pour récupérer tout de suite les nouvelles versions ;
      sans internet, on sert la copie enregistrée ;
    - les autres fichiers portent un numéro de version (?v=…) : ils ne peuvent donc jamais être confondus avec une ancienne copie. */
-const CACHE="tds-54524fc1b6";
-const FICHIERS=["./","style.css?v=54524fc1b6","contenu.js?v=54524fc1b6","app.js?v=54524fc1b6","manifest.webmanifest","icon-180.png","icon-192.png","icon-512.png"];
+const CACHE="tds-6876ac1576";
+const FICHIERS=["./","style.css?v=6876ac1576","contenu.js?v=6876ac1576","app.js?v=6876ac1576","manifest.webmanifest","icon-180.png","icon-192.png","icon-512.png"];
 self.addEventListener("install",e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FICHIERS.map(f=>new Request(f,{cache:"reload"})))).then(()=>self.skipWaiting()))});
 self.addEventListener("activate",e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});
 self.addEventListener("fetch",e=>{
