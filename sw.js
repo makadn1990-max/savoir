@@ -1,9 +1,16 @@
-/* Service worker : garde toute l'app sur l'iPad pour qu'elle marche en mode avion. Généré par outils/build.js */
-const CACHE="tds-b1738afc6d";
-const FICHIERS=["./","index.html","style.css","app.js","contenu.js","manifest.webmanifest","icon-180.png","icon-192.png","icon-512.png","robots.txt"];
-self.addEventListener("install",e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FICHIERS)).then(()=>self.skipWaiting()))});
+/* Service worker : garde toute l'app sur l'iPad pour qu'elle marche en mode avion. Généré par outils/build.js
+   - la page (index.html) est demandée d'abord à internet, pour récupérer tout de suite les nouvelles versions ;
+     sans internet, on sert la copie enregistrée ;
+   - les autres fichiers portent un numéro de version (?v=…) : ils ne peuvent donc jamais être confondus avec une ancienne copie. */
+const CACHE="tds-54524fc1b6";
+const FICHIERS=["./","style.css?v=54524fc1b6","contenu.js?v=54524fc1b6","app.js?v=54524fc1b6","manifest.webmanifest","icon-180.png","icon-192.png","icon-512.png"];
+self.addEventListener("install",e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FICHIERS.map(f=>new Request(f,{cache:"reload"})))).then(()=>self.skipWaiting()))});
 self.addEventListener("activate",e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});
 self.addEventListener("fetch",e=>{
-  if(e.request.method!=="GET")return;
-  e.respondWith(caches.match(e.request,{ignoreSearch:true}).then(r=>r||fetch(e.request).catch(()=>caches.match("index.html"))));
+  const req=e.request; if(req.method!=="GET")return;
+  if(req.mode==="navigate"){
+    e.respondWith(fetch(req.url,{cache:"no-store",credentials:"same-origin"}).then(r=>{const c=r.clone();caches.open(CACHE).then(x=>x.put("./",c));return r}).catch(()=>caches.match("./")));
+    return;
+  }
+  e.respondWith(caches.match(req).then(r=>r||fetch(req)));
 });

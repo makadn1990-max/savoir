@@ -3,6 +3,7 @@
    Écrans (navigation par #) : #/ accueil · #/semaine/N · #/lecon/sN-L[/etape] · #/revision · #/carnet[/clé] */
 "use strict";
 const W = window.CONTENU;
+const VERSION = (document.currentScript && new URL(document.currentScript.src).searchParams.get("v")) || "dev";
 const COUL = { soc: "var(--soc)", monde: "var(--monde)", esprit: "var(--esprit)", sci: "var(--sci)", vie: "var(--vie)" };
 const FAM = { soc: "Société & pouvoir", monde: "Le monde", esprit: "L'esprit", sci: "Sciences", vie: "Art de vivre" };
 const JOURS = { Lun: "Lundi", Mar: "Mardi", Mer: "Mercredi", Jeu: "Jeudi", Ven: "Vendredi" };
@@ -164,7 +165,7 @@ function vueLecon(id, etape) {
   $("#app").innerHTML = `
     <nav class="glassbar top" aria-label="Étapes de la leçon"><a class="back" href="#/semaine/${l.w + 1}" aria-label="Retour à la semaine">‹</a><div class="steps" id="steps"></div></nav>
     <div class="lecon" style="--c:${c}">
-      <article class="card c-top selectable" id="card" aria-live="polite"></article>
+      <article class="card c-top" id="card" aria-live="polite"></article>
       <section class="notes" aria-label="Mes notes Apple Pencil">${outilsNotes(`Mes notes · ${JOURS[l.jour]}`, true)}<div class="paperwrap"><div class="paper" id="paper"><div class="ph" id="ph">Écris ou dessine ici<br>avec l'Apple Pencil</div><canvas id="cv" width="900" height="1200"></canvas></div></div></section>
     </div>
     <nav class="glassbar bottom" aria-label="Navigation dans la leçon">
@@ -323,7 +324,7 @@ function vueCarnet() {
   $("#app").innerHTML = `<div class="page"><div class="carnet"><header><h1 class="titre">Mon carnet</h1><p class="sub">Toutes tes notes à l'Apple Pencil, leçon par leçon.</p></header>
     <div class="vignettes" id="vig"><p class="sub">Chargement…</p></div>
     <section class="widget sauvegarde"><div class="eyebrow">Sauvegarde</div>
-      <p class="small">Tout est enregistré sur cet iPad, sans compte ni internet. Pour ne rien perdre en cas de changement d'iPad, exporte de temps en temps une copie dans l'app Fichiers.</p>
+      <p class="small">Version ${VERSION}. Tout est enregistré sur cet iPad, sans compte ni internet. Pour ne rien perdre en cas de changement d'iPad, exporte de temps en temps une copie dans l'app Fichiers.</p>
       <div class="acts"><button class="btn ghost small-btn" id="exp">Exporter ma progression</button><label class="btn ghost small-btn">Importer une sauvegarde<input type="file" id="imp" accept="application/json,.json" hidden></label></div></section>
   </div></div>`;
   toutesNotes().then(liste => {
@@ -389,4 +390,8 @@ addEventListener("hashchange", route);
 addEventListener("pagehide", () => canvasActif && canvasActif.flush());
 document.addEventListener("visibilitychange", () => document.hidden && canvasActif && canvasActif.flush());
 route();
-if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").catch(() => {});
+if ("serviceWorker" in navigator && location.protocol !== "file:") {
+  const avait = !!navigator.serviceWorker.controller; let fait = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (avait && !fait) { fait = true; location.reload(); } }); // nouvelle version : on recharge une fois
+  navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(r => r.update()).catch(() => {});
+}
