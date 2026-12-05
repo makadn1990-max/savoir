@@ -4,6 +4,8 @@
 "use strict";
 const W = window.CONTENU;
 const VERSION = (document.currentScript && new URL(document.currentScript.src).searchParams.get("v")) || "dev";
+// À modifier à chaque mise à jour : ce texte s'affiche une fois sur l'iPad quand la nouvelle version arrive.
+const NOUVEAUTES = "Carnet simplifié : un seul crayon, et un bouton pour passer à la gomme.";
 const COUL = { soc: "var(--soc)", monde: "var(--monde)", esprit: "var(--esprit)", sci: "var(--sci)", vie: "var(--vie)" };
 const FAM = { soc: "Société & pouvoir", monde: "Le monde", esprit: "L'esprit", sci: "Sciences", vie: "Art de vivre" };
 const JOURS = { Lun: "Lundi", Mar: "Mardi", Mer: "Mercredi", Jeu: "Jeudi", Ven: "Vendredi" };
@@ -70,7 +72,7 @@ const ecrireNote = (k, blob) => idb("readwrite", s => blob ? s.put(blob, k) : s.
 const toutesNotes = () => DB.then(db => new Promise(ok => { const out = []; const c = db.transaction("notes").objectStore("notes").openCursor(); c.onsuccess = () => { const x = c.result; if (x) { out.push([x.key, x.value]); x.continue(); } else ok(out); }; }));
 
 /* ---------- Utilitaires d'interface ---------- */
-function toast(m) { const t = $("#toast"); t.textContent = m; t.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 2600); }
+function toast(m, ms = 2600) { const t = $("#toast"); t.textContent = m; t.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), ms); }
 function setTab(tab) { document.querySelectorAll("#nav .pill").forEach(a => a.dataset.tab === tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")); }
 function setHalos(c) { document.querySelectorAll("#halos i").forEach((i, k) => i.style.background = k === 0 && c ? c : ""); }
 function modeCorps(m) { document.body.className = m || ""; }
@@ -166,7 +168,7 @@ function vueLecon(id, etape) {
     <nav class="glassbar top" aria-label="Étapes de la leçon"><a class="back" href="#/semaine/${l.w + 1}" aria-label="Retour à la semaine">‹</a><div class="steps" id="steps"></div></nav>
     <div class="lecon" style="--c:${c}">
       <article class="card c-top" id="card" aria-live="polite"></article>
-      <section class="notes" aria-label="Mes notes Apple Pencil">${outilsNotes(`Mes notes · ${JOURS[l.jour]}`, true)}<div class="paperwrap"><div class="paper" id="paper"><div class="ph" id="ph">Écris ou dessine ici<br>avec l'Apple Pencil</div><canvas id="cvl" width="900" height="1200" style="opacity:.28;pointer-events:none"></canvas><canvas id="cv" width="900" height="1200"></canvas></div></div></section>
+      <section class="notes" aria-label="Mes notes Apple Pencil">${outilsNotes(`Mes notes · ${JOURS[l.jour]}`, true)}<div class="paperwrap"><div class="paper" id="paper"><div class="ph" id="ph">Écris ou dessine ici<br>avec l'Apple Pencil</div><canvas id="cv" width="900" height="1200"></canvas></div></div></section>
     </div>
     <nav class="glassbar bottom" aria-label="Navigation dans la leçon">
       <button class="btn ghost" id="prev">‹ Précédent</button><button class="btn ghost notesbtn" id="notesbtn">✎ Notes</button><button class="btn primary" id="next"></button></nav>`;
@@ -216,22 +218,20 @@ function vueLecon(id, etape) {
 
 /* ---------- Dessin au stylet ---------- */
 function outilsNotes(titre, fermer) {
-  return `<div class="nhead"><div class="eyebrow">${esc(titre)}</div><div class="tools" role="group" aria-label="Outils">
-    <button class="tool" data-outil="stylo" aria-pressed="true" aria-label="Stylo">✎</button>
-    <button class="tool" data-outil="surligneur" aria-pressed="false" aria-label="Surligneur">▍</button>
-    <button class="tool" data-outil="gomme" aria-pressed="false" aria-label="Gomme">⌫</button>
+  return `<div class="nhead"><div class="eyebrow">${esc(titre)}</div><div class="tools">
+    <button class="tool bascule" id="bascule" aria-pressed="false" aria-label="Passer à la gomme"><span aria-hidden="true">✎</span> Crayon</button>
     <button class="tool" data-outil="effacer" aria-label="Tout effacer">🗑</button>
     ${fermer ? '<button class="tool nclose" aria-label="Fermer les notes">✕</button>' : ""}</div></div>`;
 }
 function monterCarnet(cle) {
   // desynchronized : le navigateur affiche les traits sans attendre le reste de la page (moins de latence)
-  const cv = $("#cv"), cvl = $("#cvl"), ph = $("#ph"), ctx = cv.getContext("2d", { desynchronized: true }), lv = cvl.getContext("2d", { desynchronized: true });
+  const cv = $("#cv"), ph = $("#ph"), ctx = cv.getContext("2d", { desynchronized: true });
   let outil = "stylo", modifie = false, minuteur = null, vide = true;
   // la feuille garde toujours le format 3:4 du dessin, quelle que soit la taille du panneau
   const paper = $("#paper"), wrap = paper.parentNode;
   const ajuster = () => { const cs = getComputedStyle(wrap), lw = wrap.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), lh = wrap.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom); if (lw <= 0 || lh <= 0) return; const w = Math.min(lw, lh * .75); paper.style.width = w + "px"; paper.style.height = w / .75 + "px"; };
   const ro = new ResizeObserver(ajuster); ro.observe(wrap); ajuster();
-  for (const c of [ctx, lv]) { c.lineCap = "round"; c.lineJoin = "round"; }
+  ctx.lineCap = "round"; ctx.lineJoin = "round";
   lireNote(cle).then(b => { if (!b) return; const img = new Image(); img.onload = () => { ctx.drawImage(img, 0, 0); ph.style.display = "none"; vide = false; URL.revokeObjectURL(img.src); }; img.src = URL.createObjectURL(b); }).catch(() => {});
   let rect = null; const pt = e => [(e.clientX - rect.left) * cv.width / rect.width, (e.clientY - rect.top) * cv.height / rect.height];
   // Enregistrement discret : 1,5 s après le dernier trait, sans analyser l'image (aucune saccade entre deux mots)
@@ -249,7 +249,6 @@ function monterCarnet(cle) {
     const pts = actif.pts;
     for (const q of file) {
       pts.push(q);
-      if (outil === "surligneur") continue;
       const n = pts.length; if (n < 3) continue;
       const [a, b, c] = [pts[n - 3], pts[n - 2], pts[n - 1]];
       const m1 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], m2 = [(b[0] + c[0]) / 2, (b[1] + c[1]) / 2];
@@ -257,17 +256,11 @@ function monterCarnet(cle) {
       ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(m1[0], m1[1]); ctx.quadraticCurveTo(b[0], b[1], m2[0], m2[1]); ctx.stroke();
     }
     file = [];
-    if (outil === "surligneur" && pts.length > 1) { // tout le trait d'un coup, pour une couleur uniforme
-      lv.clearRect(0, 0, cvl.width, cvl.height); lv.beginPath(); lv.moveTo(pts[0][0], pts[0][1]);
-      for (let i = 1; i < pts.length - 1; i++) lv.quadraticCurveTo(pts[i][0], pts[i][1], (pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2);
-      lv.lineTo(pts[pts.length - 1][0], pts[pts.length - 1][1]); lv.stroke();
-    }
   }
   const planifier = () => { if (!image) image = requestAnimationFrame(dessiner); };
   function styleOutil() {
     ctx.globalCompositeOperation = outil === "gomme" ? "destination-out" : "source-over";
     ctx.strokeStyle = outil === "gomme" ? "#000" : "#F2F3F7"; ctx.globalAlpha = 1;
-    lv.strokeStyle = "#F5E13B"; lv.lineWidth = 26; lv.lineCap = "round";
   }
   cv.addEventListener("pointerdown", ev => {
     ev.preventDefault();
@@ -275,14 +268,14 @@ function monterCarnet(cle) {
       window.dernierCrayon = Date.now();
       if (!stylo()) localStorage.setItem("tds.stylet", "1");
       // si une paume avait commencé un « trait » juste avant, on l'efface
-      if (actif && actif.type !== "pen" && avantTrait) { ctx.putImageData(avantTrait, 0, 0); lv.clearRect(0, 0, cvl.width, cvl.height); actif = null; }
+      if (actif && actif.type !== "pen" && avantTrait) { ctx.putImageData(avantTrait, 0, 0); actif = null; }
     } else if (stylo() || actif) return; // paume ou doigt : ignoré quand on écrit au crayon
     if (actif && actif.type === "pen") return; // un seul trait à la fois
     rect = cv.getBoundingClientRect(); styleOutil();
     avantTrait = ev.pointerType !== "pen" ? ctx.getImageData(0, 0, cv.width, cv.height) : null;
     const p = pt(ev), pr = ev.pointerType === "pen" ? (ev.pressure || .5) : .5;
     actif = { id: ev.pointerId, type: ev.pointerType, pts: [[p[0], p[1], pr]], w: largeur(pr) };
-    if (outil !== "surligneur") { ctx.beginPath(); ctx.fillStyle = outil === "gomme" ? "#000" : "#F2F3F7"; ctx.arc(p[0], p[1], actif.w / 2, 0, 7); ctx.fill(); } // un point si on tapote
+    { ctx.beginPath(); ctx.fillStyle = outil === "gomme" ? "#000" : "#F2F3F7"; ctx.arc(p[0], p[1], actif.w / 2, 0, 7); ctx.fill(); } // un point si on tapote
     try { cv.setPointerCapture(ev.pointerId); } catch (e) {}
     ph.style.display = "none"; if (outil !== "gomme") vide = false;
   });
@@ -298,18 +291,21 @@ function monterCarnet(cle) {
     if (!actif || ev.pointerId !== actif.id) return;
     if (image) { cancelAnimationFrame(image); } dessiner();
     const pts = actif.pts;
-    if (outil !== "surligneur" && pts.length > 1) { const a = pts[pts.length - 2], b = pts[pts.length - 1]; ctx.lineWidth = actif.w; ctx.beginPath(); ctx.moveTo((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); ctx.lineTo(b[0], b[1]); ctx.stroke(); }
-    if (outil === "surligneur") { ctx.globalAlpha = .28; ctx.drawImage(cvl, 0, 0); ctx.globalAlpha = 1; lv.clearRect(0, 0, cvl.width, cvl.height); }
+    if (pts.length > 1) { const a = pts[pts.length - 2], b = pts[pts.length - 1]; ctx.lineWidth = actif.w; ctx.beginPath(); ctx.moveTo((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); ctx.lineTo(b[0], b[1]); ctx.stroke(); }
     actif = null; avantTrait = null; enregistrer();
   };
   cv.addEventListener("pointerup", fin); cv.addEventListener("pointercancel", fin);
   // la paume posée à côté de la feuille ne doit ni faire défiler, ni déclencher de loupe ou de menu
   const panneau = cv.closest(".notes");
   ["touchstart", "touchmove"].forEach(t => panneau.addEventListener(t, ev => { if (ev.target.closest(".paper")) ev.preventDefault(); }, { passive: false }));
-  document.querySelectorAll(".tool[data-outil]").forEach(b => b.addEventListener("click", () => {
-    if (b.dataset.outil === "effacer") { if (confirm("Effacer toute la page de notes ?")) { ctx.clearRect(0, 0, cv.width, cv.height); ph.style.display = ""; vide = true; modifie = true; sauverMaintenant(); } return; }
-    outil = b.dataset.outil; document.querySelectorAll(".tool[data-outil]").forEach(x => x.dataset.outil !== "effacer" && x.setAttribute("aria-pressed", x === b));
-  }));
+  // un seul bouton : crayon <-> gomme
+  const bascule = $("#bascule");
+  bascule.addEventListener("click", () => {
+    outil = outil === "gomme" ? "stylo" : "gomme"; const g = outil === "gomme";
+    bascule.setAttribute("aria-pressed", g); bascule.setAttribute("aria-label", g ? "Revenir au crayon" : "Passer à la gomme");
+    bascule.innerHTML = g ? '<span aria-hidden="true">⌫</span> Gomme' : '<span aria-hidden="true">✎</span> Crayon';
+  });
+  $(".tool[data-outil='effacer']").addEventListener("click", () => { if (confirm("Effacer toute la page de notes ?")) { ctx.clearRect(0, 0, cv.width, cv.height); ph.style.display = ""; vide = true; modifie = true; sauverMaintenant(); } });
   return { flush: () => { clearTimeout(minuteur); sauverMaintenant(); } };
 }
 
@@ -353,7 +349,7 @@ function vueCarnet() {
   $("#app").innerHTML = `<div class="page"><div class="carnet"><header><h1 class="titre">Mon carnet</h1><p class="sub">Toutes tes notes à l'Apple Pencil, leçon par leçon.</p></header>
     <div class="vignettes" id="vig"><p class="sub">Chargement…</p></div>
     <section class="widget sauvegarde"><div class="eyebrow">Sauvegarde</div>
-      <p class="small">Version ${VERSION}. Tout est enregistré sur cet iPad, sans compte ni internet. Pour ne rien perdre en cas de changement d'iPad, exporte de temps en temps une copie dans l'app Fichiers.</p>
+      <p class="small">Version ${VERSION} · ${esc(NOUVEAUTES)}<br>Tout est enregistré sur cet iPad, sans compte ni internet. Pour ne rien perdre en cas de changement d'iPad, exporte de temps en temps une copie dans l'app Fichiers.</p>
       <div class="acts"><button class="btn ghost small-btn" id="exp">Exporter ma progression</button><label class="btn ghost small-btn">Importer une sauvegarde<input type="file" id="imp" accept="application/json,.json" hidden></label></div></section>
   </div></div>`;
   toutesNotes().then(liste => {
@@ -371,7 +367,7 @@ function vueNotePleine(cle) {
   const n = cle.startsWith("defi-s") ? +cle.slice(6) : null, w = n && W[n - 1];
   $("#app").innerHTML = `<div class="plein-notes"><a class="retour" href="${n ? `#/semaine/${n}` : "#/carnet"}">‹ Retour</a>
     ${w ? `<div class="card" style="padding:16px 20px"><div class="eyebrow">${esc(t)} · ${esc(s)}</div><p style="font:18px/1.5 var(--read);margin-top:6px">${esc(w.defi)}</p></div>` : ""}
-    <section class="notes">${outilsNotes(w ? "Ma réponse" : t, false)}<div class="paperwrap"><div class="paper" id="paper"><div class="ph" id="ph">Écris ici avec l'Apple Pencil</div><canvas id="cvl" width="900" height="1200" style="opacity:.28;pointer-events:none"></canvas><canvas id="cv" width="900" height="1200"></canvas></div></div></section></div>`;
+    <section class="notes">${outilsNotes(w ? "Ma réponse" : t, false)}<div class="paperwrap"><div class="paper" id="paper"><div class="ph" id="ph">Écris ici avec l'Apple Pencil</div><canvas id="cv" width="900" height="1200"></canvas></div></div></section></div>`;
   canvasActif = monterCarnet(cle);
 }
 async function exporter() {
@@ -419,6 +415,11 @@ addEventListener("hashchange", route);
 addEventListener("pagehide", () => canvasActif && canvasActif.flush());
 document.addEventListener("visibilitychange", () => document.hidden && canvasActif && canvasActif.flush());
 route();
+(() => { // annonce une fois chaque nouvelle version installée
+  const vue = localStorage.getItem("tds.version");
+  if (vue && vue !== VERSION && VERSION !== "dev") setTimeout(() => toast(`Mise à jour installée ✓ ${NOUVEAUTES}`, 7000), 600);
+  localStorage.setItem("tds.version", VERSION);
+})();
 if ("serviceWorker" in navigator && location.protocol !== "file:") {
   const avait = !!navigator.serviceWorker.controller; let fait = false;
   navigator.serviceWorker.addEventListener("controllerchange", () => { if (avait && !fait) { fait = true; location.reload(); } }); // nouvelle version : on recharge une fois
