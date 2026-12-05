@@ -207,7 +207,7 @@ function vueLecon(id, etape) {
     else if (t.classList.contains("nclose")) document.body.classList.remove("notes-open");
   };
   let sx = null; const card = $("#card");
-  card.addEventListener("touchstart", ev => { sx = ev.touches.length === 1 ? [ev.touches[0].clientX, ev.touches[0].clientY] : null; }, { passive: true });
+  card.addEventListener("touchstart", ev => { const t = ev.touches[0]; sx = ev.touches.length === 1 && t.touchType !== "stylus" && Date.now() - (window.dernierCrayon || 0) > 1500 ? [t.clientX, t.clientY] : null; }, { passive: true });
   card.addEventListener("touchend", ev => { if (!sx) return; const dx = ev.changedTouches[0].clientX - sx[0], dy = ev.changedTouches[0].clientY - sx[1]; sx = null; if (Math.abs(dx) > 70 && Math.abs(dx) > 2 * Math.abs(dy)) { if (dx < 0 && k < 4) aller(k + 1); else if (dx > 0 && k > 0) aller(k - 1); } });
   rendu();
   canvasActif = monterCarnet(id);
@@ -223,7 +223,7 @@ function outilsNotes(titre, fermer) {
     ${fermer ? '<button class="tool nclose" aria-label="Fermer les notes">✕</button>' : ""}</div></div>`;
 }
 function monterCarnet(cle) {
-  const cv = $("#cv"), ph = $("#ph"), ctx = cv.getContext("2d"); let outil = "stylo", trace = null, stylet = false, modifie = false, minuteur = null;
+  const cv = $("#cv"), ph = $("#ph"), ctx = cv.getContext("2d"); let outil = "stylo", modifie = false, minuteur = null;
   // la feuille garde toujours le format 3:4 du dessin, quelle que soit la taille du panneau
   const paper = $("#paper"), wrap = paper.parentNode;
   const ajuster = () => { const cs = getComputedStyle(wrap), lw = wrap.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), lh = wrap.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom); if (lw <= 0 || lh <= 0) return; const w = Math.min(lw, lh * .75); paper.style.width = w + "px"; paper.style.height = w / .75 + "px"; };
@@ -239,21 +239,43 @@ function monterCarnet(cle) {
       if (vide) ecrireNote(cle, null); else cv.toBlob(b => ecrireNote(cle, b).catch(() => toast("Impossible d'enregistrer le dessin")), "image/png");
     }, 400);
   }
-  cv.addEventListener("pointerdown", ev => {
-    if (ev.pointerType === "pen") stylet = true; else if (stylet && ev.pointerType === "touch") return; // le stylet a la priorité sur la paume
-    trace = pt(ev); cv.setPointerCapture(ev.pointerId); ph.style.display = "none"; ev.preventDefault();
-  });
-  cv.addEventListener("pointermove", ev => {
-    if (!trace) return; const p = pt(ev), pr = ev.pointerType === "pen" ? (ev.pressure || .5) : .5;
+  // Rejet de la paume : on suit UN seul pointeur à la fois (son identifiant), et dès qu'un Apple Pencil
+  // a été utilisé sur cet iPad, les doigts et la paume n'écrivent plus jamais (mémorisé d'une fois sur l'autre).
+  let actif = null, avantTrait = null;
+  const stylo = () => localStorage.getItem("tds.stylet") === "1";
+  function trait(a, b, pr) {
     ctx.save();
     if (outil === "gomme") { ctx.globalCompositeOperation = "destination-out"; ctx.lineWidth = 34; ctx.strokeStyle = "#000"; }
     else if (outil === "surligneur") { ctx.globalAlpha = .28; ctx.lineWidth = 26; ctx.strokeStyle = "#F5E13B"; ctx.lineCap = "butt"; }
     else { ctx.lineWidth = 1.5 + pr * 5; ctx.strokeStyle = "#F2F3F7"; }
-    ctx.beginPath(); ctx.moveTo(...trace); ctx.lineTo(...p); ctx.stroke(); ctx.restore();
-    trace = p; modifie = true;
+    ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke(); ctx.restore();
+  }
+  cv.addEventListener("pointerdown", ev => {
+    ev.preventDefault();
+    if (ev.pointerType === "pen") window.dernierCrayon = Date.now();
+    if (ev.pointerType === "pen") {
+      if (!stylo()) localStorage.setItem("tds.stylet", "1");
+      // si une paume avait commencé un « trait » juste avant, on l'efface
+      if (actif && actif.type !== "pen" && avantTrait) ctx.putImageData(avantTrait, 0, 0);
+    } else if (stylo() || actif) return; // paume ou doigt : ignoré quand on écrit au crayon
+    if (actif && actif.type === "pen") return; // un seul trait à la fois
+    if (ev.pointerType !== "pen") avantTrait = ctx.getImageData(0, 0, cv.width, cv.height); else avantTrait = null;
+    actif = { id: ev.pointerId, type: ev.pointerType, p: pt(ev) };
+    try { cv.setPointerCapture(ev.pointerId); } catch (e) {}
+    ph.style.display = "none";
   });
-  const fin = () => { if (trace) { trace = null; enregistrer(); } };
+  cv.addEventListener("pointermove", ev => {
+    if (!actif || ev.pointerId !== actif.id) return; // les mouvements de la paume ne touchent pas au trait du crayon
+    ev.preventDefault();
+    const evs = ev.getCoalescedEvents ? ev.getCoalescedEvents() : [ev]; // tous les points du crayon, pour un trait fluide
+    for (const e of (evs.length ? evs : [ev])) { const p = pt(e); trait(actif.p, p, actif.type === "pen" ? (e.pressure || .5) : .5); actif.p = p; }
+    modifie = true; if (actif.type === "pen") window.dernierCrayon = Date.now();
+  });
+  const fin = ev => { if (!actif || ev.pointerId !== actif.id) return; actif = null; avantTrait = null; enregistrer(); };
   cv.addEventListener("pointerup", fin); cv.addEventListener("pointercancel", fin);
+  // la paume posée à côté de la feuille ne doit ni faire défiler, ni déclencher de loupe ou de menu
+  const panneau = cv.closest(".notes");
+  ["touchstart", "touchmove"].forEach(t => panneau.addEventListener(t, ev => { if (ev.target.closest(".paper")) ev.preventDefault(); }, { passive: false }));
   document.querySelectorAll(".tool[data-outil]").forEach(b => b.addEventListener("click", () => {
     if (b.dataset.outil === "effacer") { if (confirm("Effacer toute la page de notes ?")) { ctx.clearRect(0, 0, cv.width, cv.height); ph.style.display = ""; modifie = true; enregistrer(); } return; }
     outil = b.dataset.outil; document.querySelectorAll(".tool[data-outil]").forEach(x => x.dataset.outil !== "effacer" && x.setAttribute("aria-pressed", x === b));
